@@ -19,7 +19,7 @@ project was supposed to change.
 
 ## conductor
 
-`gates.yml` runs conductor 0.19.2, which runs dep-guard, vault-guard,
+`gates.yml` runs conductor 1.0.0, which runs dep-guard, vault-guard,
 intent-guard, gitleaks and osv-scanner from one policy file,
 `.guardrails.yaml`, committed on main. dep-guard checks whether a new
 dependency is a real, known package. vault-guard checks for
@@ -85,8 +85,8 @@ expected and not a miss: dep-guard checks whether a dependency name
 and its resolution are genuine, not whether a genuine package happens
 to carry a known vulnerability. That is osv-scanner's job in both the
 ordinary job and conductor's own vulnerabilities gate, and both report
-the same five advisories against lodash 4.17.20, GHSA-29mw-wpgm-hmr9
-among them.
+the same advisories against lodash 4.17.20, GHSA-29mw-wpgm-hmr9
+among them (four on 2026-12-08; the count follows the OSV database).
 
 ## Re-running the proof
 

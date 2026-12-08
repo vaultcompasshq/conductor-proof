@@ -92,11 +92,16 @@ among them (four on 2026-12-08; the count follows the OSV database).
 
 Every one of the six pull requests stays open. After any gate
 release, or any change to `.guardrails.yaml`, `gh pr checks NUMBER`
-reads the current state; `gh run rerun` or the Actions tab forces a
-fresh run. The six numbers above are
-stable, since the pull requests never merge and never rebase; if a
-future check run disagrees with this table, the check run is right
-and this file needs fixing, not the other way around.
+reads the current state. `gh run rerun` or the Actions tab forces a
+fresh run, but GitHub refuses to re-run a run older than a month, and
+a pull request whose branch conflicts with main runs nothing at all.
+So when main moves the conductor pin, merge main into each of the six
+branches (never rebase), keeping main's `gates.yml` and README; each
+branch then differs from main only by its planted violation, and the
+push starts a fresh run. The six numbers above are stable, since the
+pull requests never merge; if a future check run disagrees with this
+table, the check run is right and this file needs fixing, not the
+other way around.
 
 ## Reproducing this in your own repository
 

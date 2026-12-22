@@ -35,7 +35,7 @@ jobs:
           sudo mv osv-scanner_linux_amd64 /usr/local/bin/osv-scanner
       - id: conductor
         timeout-minutes: 5
-        uses: vaultcompasshq/conductor@bd6e84403cf05e0920eb1be598e29a47c409f87d # v1.3.1
+        uses: vaultcompasshq/conductor@c69b548a2d376074cd062679a3a881850b1dc818 # candidate, pull request 292
         with:
           pr-comment: true
 

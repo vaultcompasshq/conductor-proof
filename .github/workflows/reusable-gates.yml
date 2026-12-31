@@ -12,3 +12,13 @@ jobs:
     with:
       advisory: true
       pr-comment-marker: '<!-- conductor-report: reusable-gates -->'
+
+  after:
+    needs: gates
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - env:
+          VERDICT: ${{ needs.gates.outputs.verdict }}
+        run: printf 'verdict=%s\n' "$VERDICT"

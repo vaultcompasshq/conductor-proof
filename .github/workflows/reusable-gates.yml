@@ -1,0 +1,14 @@
+name: reusable-gates
+on: pull_request
+
+permissions: {}
+
+jobs:
+  gates:
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: vaultcompasshq/conductor/.github/workflows/gates.yml@ac2da86b850d03ea8def165434009ee71f3f16e9 # v1.6.0
+    with:
+      advisory: true
+      pr-comment-marker: '<!-- conductor-report: reusable-gates -->'

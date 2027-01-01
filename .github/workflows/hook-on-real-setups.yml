@@ -90,6 +90,10 @@ jobs:
 
           CELL="${CELL_OS} ${CELL_SETUP} ${CELL_INSTALL}"
           echo "cell: $CELL"
+          # The scratch repository is a local commit. This job is a pull
+          # request, and conductor treats GITHUB_BASE_REF as pull-request
+          # mode, which is not the setup this matrix is proving.
+          unset GITHUB_BASE_REF GITHUB_HEAD_REF
           SCRATCH="$RUNNER_TEMP/hook-cell"
           rm -rf "$SCRATCH"
           mkdir -p "$SCRATCH"

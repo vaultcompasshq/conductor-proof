@@ -1,0 +1,20 @@
+name: reusable no external gates
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/reusable-no-external-gates.yml
+
+permissions: {}
+
+jobs:
+  gates:
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: vaultcompasshq/conductor/.github/workflows/gates.yml@ac2da86b850d03ea8def165434009ee71f3f16e9 # v1.6.0
+    with:
+      advisory: true
+      install-external-gates: false
+      pr-comment-marker: '<!-- conductor-report: reusable-no-external-gates -->'

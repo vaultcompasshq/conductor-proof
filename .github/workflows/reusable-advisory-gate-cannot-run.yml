@@ -1,0 +1,20 @@
+name: reusable advisory gate cannot run
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/reusable-advisory-gate-cannot-run.yml
+
+permissions: {}
+
+jobs:
+  gates:
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: vaultcompasshq/conductor/.github/workflows/gates.yml@ac2da86b850d03ea8def165434009ee71f3f16e9 # v1.6.0
+    with:
+      advisory: true
+      working-directory: missing-lockfile-dir
+      pr-comment-marker: '<!-- conductor-report: reusable-advisory-gate-cannot-run -->'

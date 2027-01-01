@@ -1,0 +1,314 @@
+name: hook on real setups
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/hook-on-real-setups.yml
+
+permissions:
+  contents: read
+
+jobs:
+  hook:
+    name: ${{ matrix.os }} ${{ matrix.setup }} ${{ matrix.install }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        setup: [plain, husky, husky-lint-staged, handwritten]
+        install: [dev, global, nvm]
+        exclude:
+          - os: windows-latest
+            install: nvm
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Record the runner PATH
+        id: path
+        run: |
+          echo "BASE_PATH=$PATH" >> "$GITHUB_ENV"
+          echo "runner node: $(node -v 2>/dev/null || echo none)"
+          echo "runner npm: $(npm -v 2>/dev/null || echo none)"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            resolved=$(readlink -f /bin/sh)
+            echo "/bin/sh resolves to $resolved"
+            case "$resolved" in
+              */dash) ;;
+              *)
+                echo "expected /bin/sh to be dash on ubuntu-latest, got $resolved"
+                exit 1
+                ;;
+            esac
+          fi
+
+      - name: Set up Node 22.23.4
+        id: node
+        if: matrix.install != 'nvm'
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '22.23.4'
+
+      - name: Install nvm and a Node different from the runner default
+        id: nvm
+        if: matrix.install == 'nvm'
+        run: |
+          set -euo pipefail
+          default_node=$(node -v 2>/dev/null || echo none)
+          echo "runner default node before nvm: $default_node"
+          curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
+          export NVM_DIR="$HOME/.nvm"
+          # shellcheck disable=SC1091
+          . "$NVM_DIR/nvm.sh"
+          case "$default_node" in
+            v22.*) nvm_node=24.12.0 ;;
+            *) nvm_node=22.23.4 ;;
+          esac
+          echo "nvm node: $nvm_node"
+          nvm install "$nvm_node"
+          nvm use "$nvm_node"
+          echo "NVM_NODE=$nvm_node" >> "$GITHUB_ENV"
+          node -v
+          npm -v
+
+      - name: Run the hook cell
+        id: cell
+        env:
+          CELL_OS: ${{ matrix.os }}
+          CELL_SETUP: ${{ matrix.setup }}
+          CELL_INSTALL: ${{ matrix.install }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            echo "FAIL: $*"
+            exit 1
+          }
+
+          CELL="${CELL_OS} ${CELL_SETUP} ${CELL_INSTALL}"
+          echo "cell: $CELL"
+          SCRATCH="$RUNNER_TEMP/hook-cell"
+          rm -rf "$SCRATCH"
+          mkdir -p "$SCRATCH"
+          cd "$SCRATCH"
+          git init
+          git config user.email "proof@example.com"
+          git config user.name "Conductor Proof"
+          git config commit.gpgsign false
+
+          if [ "$CELL_INSTALL" = "nvm" ]; then
+            export NVM_DIR="$HOME/.nvm"
+            # shellcheck disable=SC1091
+            . "$NVM_DIR/nvm.sh"
+            nvm use "$NVM_NODE"
+          fi
+
+          npm init -y
+          echo "===== package.json after npm init ====="
+          cat package.json
+
+          case "$CELL_SETUP" in
+            husky)
+              npm install --save-dev husky@9.1.7
+              npx husky init
+              printf '%s\n' 'echo husky-ran' > .husky/pre-commit
+              ;;
+            husky-lint-staged)
+              npm install --save-dev husky@9.1.7 lint-staged@17.7.1
+              npx husky init
+              node -e '
+                const fs = require("fs");
+                const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+                pkg["lint-staged"] = { "*.js": "node -e \"process.exit(0)\"" };
+                fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+              '
+              printf '%s\n' 'echo husky-ran' 'npx lint-staged' > .husky/pre-commit
+              ;;
+            handwritten)
+              mkdir -p .git/hooks
+              printf '%s\n' '#!/bin/sh' 'echo handwritten-hook' > .git/hooks/pre-commit
+              chmod +x .git/hooks/pre-commit || true
+              HAND_SUM=$(node -e 'const fs=require("fs"); const c=require("crypto"); process.stdout.write(c.createHash("sha256").update(fs.readFileSync(".git/hooks/pre-commit")).digest("hex"))')
+              echo "handwritten hook checksum before init: $HAND_SUM"
+              echo "$HAND_SUM" > "$RUNNER_TEMP/handwritten.sha256"
+              ;;
+          esac
+
+          PKGS="@vaultcompass/conductor@1.6.0 @vaultcompass/dep-guard@0.24.0 @vaultcompass/vault-guard@1.17.0 @vaultcompass/intent-guard@1.15.0"
+          case "$CELL_INSTALL" in
+            dev)
+              npm install --save-dev $PKGS
+              export PATH="$(pwd)/node_modules/.bin:$PATH"
+              ;;
+            global)
+              npm install -g $PKGS
+              prefix=$(npm prefix -g)
+              if [ -d "$prefix/bin" ]; then
+                export PATH="$prefix/bin:$PATH"
+              else
+                export PATH="$prefix:$PATH"
+              fi
+              ;;
+            nvm)
+              npm install -g $PKGS
+              prefix=$(npm prefix -g)
+              export PATH="$prefix/bin:$PATH"
+              ;;
+          esac
+
+          echo "===== versions ====="
+          command -v conductor
+          conductor --version
+          dep-guard --version
+          vault-guard --version
+          intent-guard --version
+          node -v
+
+          print_hooks() {
+            for f in .git/hooks/pre-commit .husky/pre-commit .husky/_/pre-commit; do
+              if [ -f "$f" ]; then
+                echo "===== $f ====="
+                cat "$f"
+              fi
+            done
+          }
+
+          managed_hook() {
+            if [ -f .husky/pre-commit ] && grep -q 'guardrails-managed-hook: v1' .husky/pre-commit; then
+              echo .husky/pre-commit
+            elif [ -f .git/hooks/pre-commit ] && grep -q 'guardrails-managed-hook: v1' .git/hooks/pre-commit; then
+              echo .git/hooks/pre-commit
+            else
+              echo ""
+            fi
+          }
+
+          commit_with_path() {
+            if [ "$CELL_INSTALL" = "nvm" ]; then
+              echo "committing from a shell where nvm is not loaded"
+              echo "PATH=$BASE_PATH"
+              env -u NVM_DIR PATH="$BASE_PATH" git commit "$@"
+            else
+              git commit "$@"
+            fi
+          }
+
+          echo "===== conductor init --hook ====="
+          set +e
+          init_out=$(conductor init --hook 2>&1)
+          init_status=$?
+          set -e
+          printf '%s\n' "$init_out"
+          echo "conductor init --hook exit: $init_status"
+          print_hooks
+
+          if [ "$CELL_SETUP" = "handwritten" ]; then
+            [ "$init_status" -ne 0 ] || fail "handwritten cell: conductor init --hook succeeded, expected a refusal"
+            printf '%s\n' "$init_out" | grep -q 'was not written by conductor init' \
+              || fail "handwritten cell: refusal did not say the hook was not written by conductor init"
+            printf '%s\n' "$init_out" | grep -q 'Merge' \
+              || fail "handwritten cell: refusal did not say what to do"
+            after=$(node -e 'const fs=require("fs"); const c=require("crypto"); process.stdout.write(c.createHash("sha256").update(fs.readFileSync(".git/hooks/pre-commit")).digest("hex"))')
+            before=$(cat "$RUNNER_TEMP/handwritten.sha256")
+            echo "handwritten hook checksum after init: $after"
+            [ "$after" = "$before" ] || fail "handwritten cell: hook checksum changed"
+            echo "===== conductor init --hook second time ====="
+            set +e
+            init2_out=$(conductor init --hook 2>&1)
+            init2_status=$?
+            set -e
+            printf '%s\n' "$init2_out"
+            echo "second conductor init --hook exit: $init2_status"
+            [ "$init2_status" -ne 0 ] || fail "handwritten cell: second init succeeded, expected a refusal"
+            after2=$(node -e 'const fs=require("fs"); const c=require("crypto"); process.stdout.write(c.createHash("sha256").update(fs.readFileSync(".git/hooks/pre-commit")).digest("hex"))')
+            [ "$after2" = "$before" ] || fail "handwritten cell: hook checksum changed after second init"
+            echo "handwritten cell assertions passed"
+            exit 0
+          fi
+
+          [ "$init_status" -eq 0 ] || fail "conductor init --hook exited $init_status"
+          hook=$(managed_hook)
+          [ -n "$hook" ] || fail "no managed hook file after conductor init --hook"
+          marker_count=$(grep -c 'guardrails-managed-hook: v1' "$hook" || true)
+          [ "$marker_count" -eq 1 ] || fail "expected one managed-hook marker in $hook, found $marker_count"
+
+          echo "clean.txt" > clean.txt
+          git add clean.txt package.json .guardrails.yaml
+          if [ -f package-lock.json ]; then git add package-lock.json; fi
+          if [ -d .husky ]; then git add .husky; fi
+          echo "===== clean commit ====="
+          set +e
+          clean_out=$(commit_with_path -m "clean file" 2>&1)
+          clean_status=$?
+          set -e
+          printf '%s\n' "$clean_out"
+          echo "clean commit exit: $clean_status"
+          [ "$clean_status" -eq 0 ] || fail "clean commit exited $clean_status"
+          if [ "$CELL_SETUP" = "husky" ] || [ "$CELL_SETUP" = "husky-lint-staged" ]; then
+            printf '%s\n' "$clean_out" | grep -q 'husky-ran' || fail "husky hook did not print husky-ran on the clean commit"
+          fi
+
+          token="ghp_$(node -e 'process.stdout.write("A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8")')"
+          printf 'token = "%s"\n' "$token" > secret.txt
+          git add secret.txt
+          echo "===== secret commit ====="
+          set +e
+          secret_out=$(commit_with_path -m "secret file" 2>&1)
+          secret_status=$?
+          set -e
+          printf '%s\n' "$secret_out"
+          echo "secret commit exit: $secret_status"
+          [ "$secret_status" -ne 0 ] || fail "secret commit succeeded, expected the hook to refuse it"
+          printf '%s\n' "$secret_out" | grep -Eqi 'github-token|vault-guard|secret' \
+            || fail "secret commit refusal did not name the finding"
+          if [ "$CELL_SETUP" = "husky" ] || [ "$CELL_SETUP" = "husky-lint-staged" ]; then
+            printf '%s\n' "$secret_out" | grep -q 'husky-ran' || fail "husky hook did not print husky-ran on the secret commit"
+          fi
+
+          echo "===== conductor init --hook second time ====="
+          set +e
+          init2_out=$(conductor init --hook 2>&1)
+          init2_status=$?
+          set -e
+          printf '%s\n' "$init2_out"
+          echo "second conductor init --hook exit: $init2_status"
+          [ "$init2_status" -eq 0 ] || fail "second conductor init --hook exited $init2_status"
+          print_hooks
+          hook2=$(managed_hook)
+          [ -n "$hook2" ] || fail "no managed hook file after second conductor init --hook"
+          marker_count2=$(grep -c 'guardrails-managed-hook: v1' "$hook2" || true)
+          [ "$marker_count2" -eq 1 ] || fail "second init duplicated the managed-hook marker in $hook2: $marker_count2"
+
+          echo "cell assertions passed"
+
+      - name: Write the cell summary
+        if: always()
+        env:
+          CELL_OS: ${{ matrix.os }}
+          CELL_SETUP: ${{ matrix.setup }}
+          CELL_INSTALL: ${{ matrix.install }}
+          JOB_STATUS: ${{ job.status }}
+          PATH_OUTCOME: ${{ steps.path.outcome }}
+          NODE_OUTCOME: ${{ steps.node.outcome }}
+          NVM_OUTCOME: ${{ steps.nvm.outcome }}
+          CELL_OUTCOME: ${{ steps.cell.outcome }}
+        run: |
+          cell="${CELL_OS} ${CELL_SETUP} ${CELL_INSTALL}"
+          first=""
+          if [ "$PATH_OUTCOME" = "failure" ]; then
+            first="Record the runner PATH"
+          elif [ "$NODE_OUTCOME" = "failure" ]; then
+            first="Set up Node 22.23.4"
+          elif [ "$NVM_OUTCOME" = "failure" ]; then
+            first="Install nvm and a Node different from the runner default"
+          elif [ "$CELL_OUTCOME" = "failure" ]; then
+            first="Run the hook cell"
+          fi
+          if [ "$JOB_STATUS" = "success" ]; then
+            echo "${cell}: pass" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "${cell}: fail: ${first:-unknown step}" >> "$GITHUB_STEP_SUMMARY"
+          fi
